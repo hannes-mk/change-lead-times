@@ -219,7 +219,7 @@ describe("renderChart", () => {
       testCachedRun(i + 1, "2026-01-01T00:00:00Z", (i % 2 === 0 ? 1 : 20) * 60),
     );
 
-    const plain = renderChart(runs, { terminal: TERMINAL });
+    const plain = renderChart(runs, { terminal: TERMINAL, color: false });
     const colored = renderChart(runs, { terminal: TERMINAL, color: true });
 
     expect(plain).not.toContain("\x1b[");

@@ -66,17 +66,35 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
   const labelWidth = Math.max("0.0".length, plottedMax.toFixed(1).length);
   const availableWidth = Math.max(1, columns - labelWidth - 3 - WIDTH_SAFETY_MARGIN);
 
-  const sampleIndices = downsampleIndices(plotted.length, availableWidth);
-  const sampledValues = sampleIndices.map((i) => plotted[i]!);
-  const sampledDates = sampleIndices.map((i) => runs[i]!.createdAt.slice(0, 10));
+  // Only drop runs once there are more of them than columns to show them in;
+  // otherwise every run is kept and spread across the full width below, so a
+  // small run count still fills the terminal instead of a narrow, bunched plot.
+  const sampleIndices =
+    plotted.length > availableWidth ? downsampleIndices(plotted.length, availableWidth) : allIndices(plotted.length);
+
+  // Maps a run's original (chronological) index to a column stretched across
+  // the full plot width, independent of how many runs actually survived sampling.
+  const columnOf = (i: number): number =>
+    availableWidth <= 1 ? 0 : Math.round((i * (availableWidth - 1)) / (plotted.length - 1));
+
+  const pointsByColumn = new Map(sampleIndices.map((i) => [columnOf(i), plotted[i]!]));
 
   // Fit against the full (pre-downsample) capped series so the trend reflects
-  // the whole history, then evaluate it at each sampled column's real index.
+  // the whole history, then evaluate it as a continuous line across every
+  // column (not just the ones with a plotted run) so it fills the same width.
   const { slope, intercept } = linearRegression(plotted);
-  const trendValues = sampleIndices.map((i) => slope * i + intercept);
+  const indexOfColumn = (c: number): number =>
+    availableWidth <= 1 ? 0 : (c * (plotted.length - 1)) / (availableWidth - 1);
+  const trendValues = Array.from({ length: availableWidth }, (_, c) => slope * indexOfColumn(c) + intercept);
 
-  const grid = renderScatter(sampledValues, trendValues, height, labelWidth, plottedMax, color);
-  const xAxis = renderXAxis(sampledDates, labelWidth);
+  // One date per column, picked from the nearest original run — used for axis
+  // labels even at columns that land between two actual (or downsampled) runs.
+  const columnDates = Array.from({ length: availableWidth }, (_, c) =>
+    runs[Math.round(indexOfColumn(c))]!.createdAt.slice(0, 10),
+  );
+
+  const grid = renderScatter(pointsByColumn, trendValues, height, labelWidth, plottedMax, color, availableWidth);
+  const xAxis = renderXAxis(columnDates, labelWidth);
   const lines = [`${grid}\n${xAxis}\n\n${stats}`];
 
   const trendStart = intercept;
@@ -91,12 +109,23 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
     );
   }
 
+  // Reported unconditionally (whenever clipping is even eligible) so a
+  // percentile that ends up clipping nothing — e.g. 100, or a percentile
+  // above every outlier — is still visible instead of going unmentioned.
+  if (runs.length >= MIN_RUNS_FOR_CLIPPING) {
+    lines.push(
+      clipPercentile === 100
+        ? "Outlier clipping: disabled (100th percentile)"
+        : `Outlier clipping: ${clipPercentile}th percentile`,
+    );
+  }
+
   if (clippedRuns.length > 0) {
     const details = clippedRuns
       .map((r) => `${r.createdAt.slice(0, 10)} (${(r.durationSeconds / 60).toFixed(1)}m)`)
       .join(", ");
     lines.push(
-      `Chart capped at ${cap.toFixed(1)}m (${clipPercentile}th percentile) — ${clippedRuns.length} run(s) flattened to the cap: ${details}`,
+      `Chart capped at ${cap.toFixed(1)}m — ${clippedRuns.length} run(s) flattened to the cap: ${details}`,
     );
   }
 
@@ -136,7 +165,7 @@ function clamp(value: number, min: number, max: number): number {
 // Picks `maxCount` evenly spaced indices across [0, length), always including
 // the first and last, so a wide history still fits a narrow terminal.
 function downsampleIndices(length: number, maxCount: number): number[] {
-  if (length <= maxCount) return Array.from({ length }, (_, i) => i);
+  if (length <= maxCount) return allIndices(length);
   if (maxCount <= 1) return [length - 1];
   const indices = new Set<number>();
   for (let i = 0; i < maxCount; i++) {
@@ -145,13 +174,18 @@ function downsampleIndices(length: number, maxCount: number): number[] {
   return [...indices].sort((a, b) => a - b);
 }
 
+function allIndices(length: number): number[] {
+  return Array.from({ length }, (_, i) => i);
+}
+
 function renderScatter(
-  values: number[],
+  pointsByColumn: Map<number, number>,
   trendValues: number[],
   height: number,
   labelWidth: number,
   max: number,
   color: boolean,
+  width: number,
 ): string {
   const min = 0;
   const range = max - min;
@@ -160,14 +194,14 @@ function renderScatter(
     range === 0 ? height - 1 : Math.round((height - 1) * (1 - (clamp(v, min, max) - min) / range));
 
   const trendMarker = color ? `${ANSI_CYAN}·${ANSI_RESET}` : "·";
-  const grid: string[][] = Array.from({ length: height }, () => new Array(values.length).fill(" "));
+  const grid: string[][] = Array.from({ length: height }, () => new Array(width).fill(" "));
   // Drawn first so an actual run always wins the cell over the fitted trend.
   trendValues.forEach((v, col) => {
     grid[rowOf(v)]![col] = trendMarker;
   });
-  values.forEach((v, col) => {
+  for (const [col, v] of pointsByColumn) {
     grid[rowOf(v)]![col] = "•";
-  });
+  }
 
   return grid
     .map((row, i) => {
