@@ -24,7 +24,7 @@ export class RunCache {
         created_at TEXT NOT NULL,
         duration_seconds INTEGER NOT NULL,
         display_title TEXT NOT NULL,
-        PRIMARY KEY (repo, run_id)
+        PRIMARY KEY (repo, workflow_id, run_id)
       )
     `);
   }
