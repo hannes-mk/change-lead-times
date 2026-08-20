@@ -8,35 +8,6 @@ It pulls your recent successful workflow runs via the `gh` CLI, plots run durati
 
 ![Example chart: run duration climbing from 1.6m to 8.3m over two months, with noisy day-to-day durations, a cyan regression trend line, and clipped outlier runs](assets/screenshot.svg)
 
-```
-your-org/your-repo — CI
-
-9.2 ┤                                                                  ••
-8.5 ┤                                              •                   ·•
-7.8 ┤                                      •                 •  ······· •
-7.1 ┤                                                   •·•·····    •    
-6.3 ┤                                             ···•···      •  •      
-5.6 ┤                     •                ·······                       
-4.9 ┤             •    •       • •  ··•····   •                          
-4.2 ┤                       •·······            •                        
-3.5 ┤                 ·······            •                               
-2.8 ┤        • ·······              •                                    
-2.1 ┤   ······· •                                                        
-1.4 ┤ ··   •         •                                                   
-0.7 ┤ • •                                                                
-0.0 ┤                                                                    
-    └ ┬─────┬─────┬──────┬─────┬─────┬─────┬─────┬──────┬─────┬─────┬────
-      06-01 06-06 06-11  06-16 06-21 06-26 07-01 07-05  07-11 07-16 07-21
-
-Runs: 31   Range: 2026-06-01 -> 2026-07-24   Min: 0.5m  Avg: 5.7m  Max: 19.0m
-Trend (linear regression): 1.6m -> 8.3m over 31 runs
-Outlier clipping: 95th percentile
-Chart capped at 9.2m — 2 run(s) flattened to the cap: 2026-07-23 (9.7m), 2026-07-24 (19.0m)
-(y-axis: minutes, x-axis: calendar time, oldest -> newest — • run, · regression trend)
-
-Recreate with: bun run dev -- --repo your-org/your-repo --workflow CI --limit 50 --percentile 95
-```
-
 ## Requirements
 
 - [Bun](https://bun.sh)
