@@ -23,6 +23,8 @@ const WIDTH_SAFETY_MARGIN = 1;
 const ANSI_CYAN = "\x1b[36m";
 const ANSI_RESET = "\x1b[0m";
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
 export interface RenderChartOptions {
   terminal?: { columns: number; rows: number };
   clipPercentile?: number;
@@ -66,48 +68,55 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
   const labelWidth = Math.max("0.0".length, plottedMax.toFixed(1).length);
   const availableWidth = Math.max(1, columns - labelWidth - 3 - WIDTH_SAFETY_MARGIN);
 
-  // Only drop runs once there are more of them than columns to show them in;
-  // otherwise every run is kept and spread across the full width below, so a
-  // small run count still fills the terminal instead of a narrow, bunched plot.
-  const sampleIndices =
-    plotted.length > availableWidth ? downsampleIndices(plotted.length, availableWidth) : allIndices(plotted.length);
+  const timesMs = runs.map((r) => new Date(r.createdAt).getTime());
+  const firstMs = timesMs[0]!;
+  const lastMs = timesMs[timesMs.length - 1]!;
+  const spanMs = lastMs - firstMs;
 
-  // Maps a run's original (chronological) index to a column stretched across
-  // the full plot width, independent of how many runs actually survived sampling.
-  const columnOf = (i: number): number =>
-    availableWidth <= 1 ? 0 : Math.round((i * (availableWidth - 1)) / (plotted.length - 1));
+  // Maps a point in time to a column stretched evenly across the full plot
+  // width, so the x-axis reflects real elapsed time rather than run order —
+  // a burst of runs on one day clusters together, a quiet stretch leaves a
+  // gap, and multiple runs at (near) the same time simply share a column,
+  // landing in whichever rows their own values put them.
+  const columnOfTime = (t: number): number =>
+    availableWidth <= 1 || spanMs === 0
+      ? 0
+      : clamp(Math.round(((t - firstMs) / spanMs) * (availableWidth - 1)), 0, availableWidth - 1);
 
-  const pointsByColumn = new Map(sampleIndices.map((i) => [columnOf(i), plotted[i]!]));
+  const pointsByColumn = new Map<number, number[]>();
+  plotted.forEach((value, i) => {
+    const col = columnOfTime(timesMs[i]!);
+    const existing = pointsByColumn.get(col);
+    if (existing) existing.push(value);
+    else pointsByColumn.set(col, [value]);
+  });
 
-  // Fit against the full (pre-downsample) capped series so the trend reflects
-  // the whole history, then evaluate it as a continuous line across every
-  // column (not just the ones with a plotted run) so it fills the same width.
-  const { slope, intercept } = linearRegression(plotted);
-  const indexOfColumn = (c: number): number =>
-    availableWidth <= 1 ? 0 : (c * (plotted.length - 1)) / (availableWidth - 1);
-  const trendValues = Array.from({ length: availableWidth }, (_, c) => slope * indexOfColumn(c) + intercept);
+  // Fit against real elapsed days (not run index) so the trend reflects how
+  // fast durations are actually changing over time, unaffected by how
+  // bunched-up or sparse the runs happen to be.
+  const daysSinceFirst = timesMs.map((t) => (t - firstMs) / MS_PER_DAY);
+  const { slope, intercept } = linearRegression(daysSinceFirst, plotted);
+  const spanDays = spanMs / MS_PER_DAY;
+  const dayOfColumn = (c: number): number => (availableWidth <= 1 ? 0 : (c / (availableWidth - 1)) * spanDays);
+  const trendValues = Array.from({ length: availableWidth }, (_, c) => slope * dayOfColumn(c) + intercept);
 
-  // One date per column, picked from the nearest original run — used for axis
-  // labels even at columns that land between two actual (or downsampled) runs.
-  const columnDates = Array.from({ length: availableWidth }, (_, c) =>
-    runs[Math.round(indexOfColumn(c))]!.createdAt.slice(0, 10),
-  );
+  // One date per column, derived directly from its position in the time
+  // range — an evenly distributed calendar sequence, not the date of
+  // whichever run happens to land nearest.
+  const columnDates = Array.from({ length: availableWidth }, (_, c) => {
+    const t = availableWidth <= 1 ? firstMs : firstMs + (c / (availableWidth - 1)) * spanMs;
+    return new Date(t).toISOString().slice(0, 10);
+  });
 
   const grid = renderScatter(pointsByColumn, trendValues, height, labelWidth, plottedMax, color, availableWidth);
   const xAxis = renderXAxis(columnDates, labelWidth);
   const lines = [`${grid}\n${xAxis}\n\n${stats}`];
 
   const trendStart = intercept;
-  const trendEnd = slope * (plotted.length - 1) + intercept;
+  const trendEnd = slope * spanDays + intercept;
   lines.push(
     `Trend (linear regression): ${trendStart.toFixed(1)}m -> ${trendEnd.toFixed(1)}m over ${plotted.length} runs`,
   );
-
-  if (sampleIndices.length < plotted.length) {
-    lines.push(
-      `Showing ${sampleIndices.length} of ${plotted.length} runs, evenly sampled to fit the terminal width (${columns} cols).`,
-    );
-  }
 
   // Reported unconditionally (whenever clipping is even eligible) so a
   // percentile that ends up clipping nothing — e.g. 100, or a percentile
@@ -129,21 +138,23 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
     );
   }
 
-  lines.push("(y-axis: minutes, x-axis: run date, oldest -> newest — • run, · regression trend)");
+  lines.push("(y-axis: minutes, x-axis: calendar time, oldest -> newest — • run, · regression trend)");
   return lines.join("\n");
 }
 
-// Ordinary least squares over (index, value) pairs.
-function linearRegression(values: number[]): { slope: number; intercept: number } {
-  const n = values.length;
-  const sumX = (n * (n - 1)) / 2;
-  const sumXX = ((n - 1) * n * (2 * n - 1)) / 6;
+// Ordinary least squares over (x, y) pairs.
+function linearRegression(xs: number[], ys: number[]): { slope: number; intercept: number } {
+  const n = xs.length;
+  let sumX = 0;
   let sumY = 0;
   let sumXY = 0;
-  values.forEach((y, x) => {
-    sumY += y;
-    sumXY += x * y;
-  });
+  let sumXX = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += xs[i]!;
+    sumY += ys[i]!;
+    sumXY += xs[i]! * ys[i]!;
+    sumXX += xs[i]! * xs[i]!;
+  }
 
   const denom = n * sumXX - sumX * sumX;
   const slope = denom === 0 ? 0 : (n * sumXY - sumX * sumY) / denom;
@@ -162,24 +173,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-// Picks `maxCount` evenly spaced indices across [0, length), always including
-// the first and last, so a wide history still fits a narrow terminal.
-function downsampleIndices(length: number, maxCount: number): number[] {
-  if (length <= maxCount) return allIndices(length);
-  if (maxCount <= 1) return [length - 1];
-  const indices = new Set<number>();
-  for (let i = 0; i < maxCount; i++) {
-    indices.add(Math.round((i * (length - 1)) / (maxCount - 1)));
-  }
-  return [...indices].sort((a, b) => a - b);
-}
-
-function allIndices(length: number): number[] {
-  return Array.from({ length }, (_, i) => i);
-}
-
 function renderScatter(
-  pointsByColumn: Map<number, number>,
+  pointsByColumn: Map<number, number[]>,
   trendValues: number[],
   height: number,
   labelWidth: number,
@@ -199,8 +194,10 @@ function renderScatter(
   trendValues.forEach((v, col) => {
     grid[rowOf(v)]![col] = trendMarker;
   });
-  for (const [col, v] of pointsByColumn) {
-    grid[rowOf(v)]![col] = "•";
+  for (const [col, values] of pointsByColumn) {
+    for (const v of values) {
+      grid[rowOf(v)]![col] = "•";
+    }
   }
 
   return grid

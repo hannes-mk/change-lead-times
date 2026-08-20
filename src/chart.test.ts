@@ -8,6 +8,10 @@ function testCachedRun(runId: number, createdAt: string, durationSeconds: number
   return { runId, createdAt, durationSeconds, displayTitle: `run ${runId}` };
 }
 
+function daysAfter(base: string, days: number): string {
+  return new Date(new Date(base).getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
 describe("renderChart", () => {
   test("reports no data when there are no runs", () => {
     expect(renderChart([], { terminal: TERMINAL })).toBe("No successful runs found for this workflow.");
@@ -125,21 +129,68 @@ describe("renderChart", () => {
     expect(plotRowCount(tall)).toBeGreaterThan(plotRowCount(short));
   });
 
-  test("keeps every run when it fits within the terminal width", () => {
-    const runs = Array.from({ length: 20 }, (_, i) => testCachedRun(i + 1, "2026-01-01T00:00:00Z", 60));
-    const output = renderChart(runs, { terminal: TERMINAL });
+  test("never reports run-count-based sampling, even with more distinct days than columns", () => {
+    const many = Array.from({ length: 200 }, (_, i) =>
+      testCachedRun(i + 1, daysAfter("2026-01-01T00:00:00Z", i), 60 + i),
+    );
+    const output = renderChart(many, { terminal: { columns: 40, rows: 24 } });
     expect(output).not.toContain("evenly sampled");
+    expect(output).toContain("Runs: 200");
   });
 
-  test("downsamples evenly when there are more runs than terminal columns allow", () => {
-    const runs = Array.from({ length: 200 }, (_, i) => testCachedRun(i + 1, "2026-01-01T00:00:00Z", 60));
-    const narrow = { columns: 40, rows: 24 };
-    const output = renderChart(runs, { terminal: narrow });
+  test("plots points at columns proportional to elapsed time, not run order", () => {
+    // Run 1 and run 2 are a day apart; run 3 comes five months later. With a
+    // time-based x-axis, run 1 (earliest, lowest value -> bottom row) should
+    // land near the left edge, and run 3 (latest, highest value -> top row)
+    // should land near the right edge.
+    const runs = [
+      testCachedRun(1, "2026-01-01T00:00:00Z", 1 * 60),
+      testCachedRun(2, "2026-01-02T00:00:00Z", 2 * 60),
+      testCachedRun(3, "2026-06-01T00:00:00Z", 3 * 60),
+    ];
+    const output = renderChart(runs, { terminal: TERMINAL });
+    const dataRows = output.split("\n").filter((line) => line.includes("┤") && line.includes("•"));
 
-    expect(output).toMatch(/Showing \d+ of 200 runs, evenly sampled to fit the terminal width \(40 cols\)/);
+    // Data rows run top (max value) to bottom (min value).
+    const topCol = dataRows[0]!.split("┤")[1]!.indexOf("•");
+    const bottomCol = dataRows[dataRows.length - 1]!.split("┤")[1]!.indexOf("•");
 
-    const plotWidth = output.split("\n\n")[0]!.split("\n")[0]!.split("┤")[1]!.length;
-    expect(plotWidth).toBeLessThanOrEqual(narrow.columns);
+    expect(topCol).toBeGreaterThan(60);
+    expect(bottomCol).toBeLessThan(5);
+  });
+
+  test("bunches runs that happen at the same time into the same column", () => {
+    // Runs 1 and 2 share a timestamp and are given the two highest values, so
+    // they land in the top two (adjacent) rows; run 3 is far later with the
+    // lowest value, landing in the bottom row.
+    const runs = [
+      testCachedRun(1, "2026-01-01T00:00:00Z", 10 * 60),
+      testCachedRun(2, "2026-01-01T00:00:00Z", 8 * 60),
+      testCachedRun(3, "2026-06-01T00:00:00Z", 1 * 60),
+    ];
+    const output = renderChart(runs, { terminal: TERMINAL });
+    const dataRows = output.split("\n").filter((line) => line.includes("┤") && line.includes("•"));
+
+    const markerColumns = dataRows.map((row) => row.split("┤")[1]!.indexOf("•"));
+
+    expect(markerColumns[0]).toBe(markerColumns[1]);
+    expect(markerColumns[2]).toBeGreaterThan(markerColumns[0]!);
+  });
+
+  test("leaves a visible gap in the plot for stretches with no runs", () => {
+    const runs = [
+      testCachedRun(1, "2026-01-01T00:00:00Z", 1 * 60),
+      testCachedRun(2, "2026-06-01T00:00:00Z", 1 * 60),
+    ];
+    const output = renderChart(runs, { terminal: TERMINAL });
+    const dataRow = output.split("\n").find((line) => line.includes("•"))!;
+    const plot = dataRow.split("┤")[1]!;
+
+    // Both runs have the same duration, so they land on the same row — but
+    // far apart columns, with only trend-line dots (not run markers) between.
+    const firstCol = plot.indexOf("•");
+    const secondCol = plot.lastIndexOf("•");
+    expect(secondCol - firstCol).toBeGreaterThan(60);
   });
 
   test("defaults to the 95th percentile when none is given", () => {
