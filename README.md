@@ -6,21 +6,21 @@ A CLI that charts how the duration of a GitHub Actions workflow has changed over
 
 It pulls your recent successful workflow runs via the `gh` CLI, plots run duration (in minutes) as an ASCII scatter chart with a linear regression trend line, and caches run history locally so the chart gets richer each time you run it.
 
-```
+```ansi
 your-org/your-repo — CI
 
 9.2 ┤                                                                   •
-8.5 ┤                                                                •··•
-7.8 ┤                                                         • ······  •
-7.1 ┤                                                    ··•····•  •     
-6.4 ┤                                             ··•·•··•               
-5.6 ┤                                      ·•··•·•                       
-4.9 ┤                             • •·····•                              
-4.2 ┤                     •   ······   •                                 
-3.5 ┤                  ·•····• •                                         
-2.8 ┤           •··•·•·                                                  
-2.1 ┤    •·•··•·                                                         
-1.4 ┤ •··                                                                
+8.5 ┤                                                                •[36m·[0m[36m·[0m•
+7.8 ┤                                                         • [36m·[0m[36m·[0m[36m·[0m[36m·[0m[36m·[0m[36m·[0m  •
+7.1 ┤                                                    [36m·[0m[36m·[0m•[36m·[0m[36m·[0m[36m·[0m[36m·[0m•  •     
+6.4 ┤                                             [36m·[0m[36m·[0m•[36m·[0m•[36m·[0m[36m·[0m•               
+5.6 ┤                                      [36m·[0m•[36m·[0m[36m·[0m•[36m·[0m•                       
+4.9 ┤                             • •[36m·[0m[36m·[0m[36m·[0m[36m·[0m[36m·[0m•                              
+4.2 ┤                     •   [36m·[0m[36m·[0m[36m·[0m[36m·[0m[36m·[0m[36m·[0m   •                                 
+3.5 ┤                  [36m·[0m•[36m·[0m[36m·[0m[36m·[0m[36m·[0m• •                                         
+2.8 ┤           •[36m·[0m[36m·[0m•[36m·[0m•[36m·[0m                                                  
+2.1 ┤    •[36m·[0m•[36m·[0m[36m·[0m•[36m·[0m                                                         
+1.4 ┤ •[36m·[0m[36m·[0m                                                                
 0.7 ┤                                                                    
 0.0 ┤                                                                    
     └ ┬─────┬─────┬──────┬─────┬─────┬─────┬─────┬──────┬─────┬─────┬────

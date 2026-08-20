@@ -265,14 +265,16 @@ describe("renderChart", () => {
     expect(output).toContain("regression trend");
   });
 
-  test("colors the regression line only when explicitly requested", () => {
+  test("colors the regression line by default, and only omits color when explicitly disabled", () => {
     const runs = Array.from({ length: 20 }, (_, i) =>
       testCachedRun(i + 1, "2026-01-01T00:00:00Z", (i % 2 === 0 ? 1 : 20) * 60),
     );
 
+    const byDefault = renderChart(runs, { terminal: TERMINAL });
     const plain = renderChart(runs, { terminal: TERMINAL, color: false });
     const colored = renderChart(runs, { terminal: TERMINAL, color: true });
 
+    expect(byDefault).toContain("\x1b[36m·\x1b[0m");
     expect(plain).not.toContain("\x1b[");
     expect(colored).toContain("\x1b[36m·\x1b[0m");
   });

@@ -38,7 +38,7 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
 
   const terminal = options.terminal ?? terminalSize();
   const clipPercentile = clamp(options.clipPercentile ?? DEFAULT_CLIP_PERCENTILE, 1, 100);
-  const color = options.color ?? Boolean(process.stdout.isTTY);
+  const color = options.color ?? true;
 
   const minutes = runs.map((r) => r.durationSeconds / 60);
   const min = Math.min(...minutes);
