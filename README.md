@@ -1,5 +1,7 @@
 # gh-actions-timeline
 
+[![CI](https://github.com/hannes-mk/change-lead-times/actions/workflows/ci.yml/badge.svg)](https://github.com/hannes-mk/change-lead-times/actions/workflows/ci.yml)
+
 A CLI that charts how the duration of a GitHub Actions workflow has changed over time, right in your terminal.
 
 It pulls your recent successful workflow runs via the `gh` CLI, plots run duration (in minutes) as an ASCII scatter chart with a linear regression trend line, and caches run history locally so the chart gets richer each time you run it.
@@ -7,16 +9,28 @@ It pulls your recent successful workflow runs via the `gh` CLI, plots run durati
 ```
 your-org/your-repo — CI
 
- 12.3 ┤                                    ·
-  9.8 ┤              •           ·  •  ·
-  7.4 ┤        •  ·     •     ·        •
-  4.9 ┤   •  ·                 •
-  2.5 ┤ ·
-      └ ┬────┬────┬────┬────┬────┬────┬────
-        06-01 06-05 06-10 06-15 06-20 06-25 06-30
+9.2 ┤                                                                   •
+8.5 ┤                                                                •··•
+7.8 ┤                                                         • ······  •
+7.1 ┤                                                    ··•····•  •     
+6.4 ┤                                             ··•·•··•               
+5.6 ┤                                      ·•··•·•                       
+4.9 ┤                             • •·····•                              
+4.2 ┤                     •   ······   •                                 
+3.5 ┤                  ·•····• •                                         
+2.8 ┤           •··•·•·                                                  
+2.1 ┤    •·•··•·                                                         
+1.4 ┤ •··                                                                
+0.7 ┤                                                                    
+0.0 ┤                                                                    
+    └ ┬─────┬─────┬──────┬─────┬─────┬─────┬─────┬──────┬─────┬─────┬────
+      06-01 06-06 06-10  06-16 06-21 06-25 06-30 07-05  07-10 07-15 07-20
 
-Runs: 50   Range: 2026-06-01 -> 2026-06-30   Min: 2.1m  Avg: 6.8m  Max: 12.9m
-Trend (linear regression): 3.2m -> 9.1m over 50 runs
+Runs: 31   Range: 2026-06-01 -> 2026-07-23   Min: 1.5m  Avg: 5.6m  Max: 16.0m
+Trend (linear regression): 1.5m -> 8.3m over 31 runs
+Outlier clipping: 95th percentile
+Chart capped at 9.2m — 2 run(s) flattened to the cap: 2026-07-29 (9.5m), 2026-07-23 (16.0m)
+(y-axis: minutes, x-axis: calendar time, oldest -> newest — • run, · regression trend)
 
 Recreate with: bun run dev -- --repo your-org/your-repo --workflow CI --limit 50 --percentile 95
 ```
