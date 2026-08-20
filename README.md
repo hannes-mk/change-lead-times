@@ -1,5 +1,7 @@
 # gh-actions-timeline
 
+> **No guarantees.** This is a personal tool, shared as-is with no warranty. It works for my purposes — it may or may not work for yours.
+
 [![CI](https://github.com/hannes-mk/change-lead-times/actions/workflows/ci.yml/badge.svg)](https://github.com/hannes-mk/change-lead-times/actions/workflows/ci.yml)
 
 A CLI that charts how the duration of a GitHub Actions workflow has changed over time, right in your terminal.
