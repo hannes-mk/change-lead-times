@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { RunCache } from "./cache";
 import type { RawRun } from "./types";
 
-function testRun(id: number, createdAt: string, durationSec: number): RawRun {
+function testRun(id: number, createdAt: string, durationSec: number, headBranch = "main"): RawRun {
   const created = new Date(createdAt);
   const updated = new Date(created.getTime() + durationSec * 1000);
   return {
@@ -13,6 +13,7 @@ function testRun(id: number, createdAt: string, durationSec: number): RawRun {
     createdAt: created.toISOString(),
     updatedAt: updated.toISOString(),
     displayTitle: `run ${id}`,
+    headBranch,
   };
 }
 
@@ -64,6 +65,33 @@ describe("RunCache", () => {
     expect(cache.getRuns("owner/repo-a", 2).length).toBe(1);
     expect(cache.getRuns("owner/repo-b", 1).length).toBe(1);
     expect(cache.getRuns("owner/nonexistent", 1).length).toBe(0);
+    cache.close();
+  });
+
+  test("filters by branch when given, and returns all branches otherwise", () => {
+    const cache = new RunCache(dbPath);
+    cache.upsertRuns("owner/repo", 1, [
+      testRun(1, "2026-01-01T00:00:00Z", 60, "main"),
+      testRun(2, "2026-01-02T00:00:00Z", 90, "feature"),
+    ]);
+
+    expect(cache.getRuns("owner/repo", 1, { branch: "main" }).map((r) => r.runId)).toEqual([1]);
+    expect(cache.getRuns("owner/repo", 1, { branch: "feature" }).map((r) => r.runId)).toEqual([2]);
+    expect(cache.getRuns("owner/repo", 1).map((r) => r.runId)).toEqual([1, 2]);
+    cache.close();
+  });
+
+  test("excludeBranch drops that branch's runs and keeps everything else", () => {
+    const cache = new RunCache(dbPath);
+    cache.upsertRuns("owner/repo", 1, [
+      testRun(1, "2026-01-01T00:00:00Z", 60, "main"),
+      testRun(2, "2026-01-02T00:00:00Z", 90, "feature"),
+      testRun(3, "2026-01-03T00:00:00Z", 30, "another"),
+    ]);
+
+    expect(
+      cache.getRuns("owner/repo", 1, { excludeBranch: "main" }).map((r) => r.runId),
+    ).toEqual([2, 3]);
     cache.close();
   });
 

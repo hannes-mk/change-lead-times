@@ -41,6 +41,28 @@ describe("GhClient", () => {
 
     expect(repos.map((r) => r.nameWithOwner).sort()).toEqual(["acme/shared", "me/personal"]);
   });
+
+  test("listBranches parses newline-separated branch names and drops blanks", async () => {
+    const runner: GhRunner = async () => "main\n\nfeature\n";
+    const client = new GhClient(runner);
+    expect(await client.listBranches("owner/repo")).toEqual(["main", "feature"]);
+  });
+
+  test("listSuccessfulRuns passes --branch only when a branch is given", async () => {
+    let lastArgs: string[] = [];
+    const runner: GhRunner = async (args) => {
+      lastArgs = args;
+      return "[]";
+    };
+    const client = new GhClient(runner);
+
+    await client.listSuccessfulRuns("owner/repo", 1, 50);
+    expect(lastArgs).not.toContain("--branch");
+
+    await client.listSuccessfulRuns("owner/repo", 1, 50, "main");
+    expect(lastArgs).toContain("--branch");
+    expect(lastArgs[lastArgs.indexOf("--branch") + 1]).toBe("main");
+  });
 });
 
 describe("resolveWorkflow", () => {

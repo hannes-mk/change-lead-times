@@ -19,4 +19,22 @@ describe("buildRecreateCommand", () => {
       'bun run dev -- --repo owner/repo --workflow "Build \\"prod\\"" --limit 50 --percentile 95',
     );
   });
+
+  test("includes --branch when a branch is given", () => {
+    expect(buildRecreateCommand("owner/repo", "CI", 50, 95, "main")).toBe(
+      "bun run dev -- --repo owner/repo --workflow CI --branch main --limit 50 --percentile 95",
+    );
+  });
+
+  test("quotes a branch name containing whitespace", () => {
+    expect(buildRecreateCommand("owner/repo", "CI", 50, 95, "feature branch")).toBe(
+      'bun run dev -- --repo owner/repo --workflow CI --branch "feature branch" --limit 50 --percentile 95',
+    );
+  });
+
+  test("includes --exclude-branch when a branch to exclude is given", () => {
+    expect(buildRecreateCommand("owner/repo", "CI", 50, 95, undefined, "main")).toBe(
+      "bun run dev -- --repo owner/repo --workflow CI --exclude-branch main --limit 50 --percentile 95",
+    );
+  });
 });

@@ -14,6 +14,7 @@ export interface RawRun {
   createdAt: string;
   updatedAt: string;
   displayTitle: string;
+  headBranch: string;
 }
 
 export interface CachedRun {

@@ -86,8 +86,9 @@ export class GhClient {
     repo: string,
     workflowId: number,
     limit: number,
+    branch?: string,
   ): Promise<RawRun[]> {
-    const out = await this.run([
+    const args = [
       "run",
       "list",
       "--repo",
@@ -97,11 +98,27 @@ export class GhClient {
       "--status",
       "success",
       "--json",
-      "databaseId,createdAt,updatedAt,displayTitle",
+      "databaseId,createdAt,updatedAt,displayTitle,headBranch",
       "-L",
       String(limit),
-    ]);
+    ];
+    if (branch) args.push("--branch", branch);
+    const out = await this.run(args);
     return JSON.parse(out) as RawRun[];
+  }
+
+  async listBranches(repo: string): Promise<string[]> {
+    const out = await this.run([
+      "api",
+      `repos/${repo}/branches`,
+      "--paginate",
+      "--jq",
+      ".[].name",
+    ]);
+    return out
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
 }
 

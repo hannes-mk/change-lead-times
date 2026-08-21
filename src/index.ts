@@ -10,11 +10,15 @@ function parseArgs(argv: string[]): {
   limit: number;
   repo?: string;
   workflow?: string;
+  branch?: string;
+  excludeBranch?: string;
   percentile?: number;
 } {
   let owner: string | undefined;
   let repo: string | undefined;
   let workflow: string | undefined;
+  let branch: string | undefined;
+  let excludeBranch: string | undefined;
   let percentile: number | undefined;
   let limit = 50;
   for (let i = 0; i < argv.length; i++) {
@@ -22,9 +26,11 @@ function parseArgs(argv: string[]): {
     else if (argv[i] === "--limit") limit = Number(argv[++i]) || 50;
     else if (argv[i] === "--repo") repo = argv[++i];
     else if (argv[i] === "--workflow") workflow = argv[++i];
+    else if (argv[i] === "--branch") branch = argv[++i];
+    else if (argv[i] === "--exclude-branch") excludeBranch = argv[++i];
     else if (argv[i] === "--percentile") percentile = Number(argv[++i]);
   }
-  return { owner, limit, repo, workflow, percentile };
+  return { owner, limit, repo, workflow, branch, excludeBranch, percentile };
 }
 
 // Each picker returns undefined once it has already told the user why via
@@ -108,6 +114,49 @@ async function pickWorkflow(
   return { id: selected, name: workflows.find((w) => w.id === selected)?.name ?? "workflow" };
 }
 
+const ALL_BRANCHES = "__all__";
+const EXCLUDE_MAIN = "__exclude_main__";
+
+interface BranchSelection {
+  branch?: string;
+  excludeBranch?: string;
+}
+
+// Returns {} for "all branches", undefined only on cancel/error.
+async function pickBranch(
+  gh: GhClient,
+  repo: string,
+  branchFlag: string | undefined,
+  excludeBranchFlag: string | undefined,
+): Promise<BranchSelection | undefined> {
+  if (branchFlag) return { branch: branchFlag };
+  if (excludeBranchFlag) return { excludeBranch: excludeBranchFlag };
+
+  const branchesSpinner = p.spinner();
+  branchesSpinner.start("Loading branches");
+  const branches = await gh.listBranches(repo).catch(() => [] as string[]);
+  branchesSpinner.stop(
+    branches.length > 0 ? `Loaded ${branches.length} branches` : "Could not load branches",
+  );
+
+  const options = [{ value: ALL_BRANCHES, label: "All branches" }];
+  // gh run list only supports filtering *to* one branch, not excluding one, so
+  // this shortcut only makes sense (and is only offered) when "main" exists.
+  if (branches.includes("main")) {
+    options.push({ value: EXCLUDE_MAIN, label: "All branches except main" });
+  }
+  options.push(...branches.map((b) => ({ value: b, label: b })));
+
+  const selected = await p.select({ message: "Select a branch", options });
+  if (p.isCancel(selected)) {
+    p.cancel("Cancelled");
+    return undefined;
+  }
+  if (selected === ALL_BRANCHES) return {};
+  if (selected === EXCLUDE_MAIN) return { excludeBranch: "main" };
+  return { branch: selected };
+}
+
 function percentileLabel(value: number): string {
   if (value === 100) return "No clipping";
   return value === DEFAULT_CLIP_PERCENTILE ? `${value}th percentile (default)` : `${value}th percentile`;
@@ -134,6 +183,8 @@ async function main(): Promise<void> {
     limit,
     repo: repoFlag,
     workflow: workflowFlag,
+    branch: branchFlag,
+    excludeBranch: excludeBranchFlag,
     percentile: percentileFlag,
   } = parseArgs(process.argv.slice(2));
   const gh = new GhClient();
@@ -155,23 +206,34 @@ async function main(): Promise<void> {
   const workflow = await pickWorkflow(gh, repo, workflowFlag);
   if (!workflow) return;
 
+  const branchSelection = await pickBranch(gh, repo, branchFlag, excludeBranchFlag);
+  if (!branchSelection) return;
+
   const clipPercentile = await pickClipPercentile(percentileFlag);
   if (clipPercentile === undefined) return;
 
   const runsSpinner = p.spinner();
   runsSpinner.start(`Fetching last ${limit} successful runs`);
-  const runs = await gh.listSuccessfulRuns(repo, workflow.id, limit);
+  // excludeBranch has no gh CLI equivalent, so that case fetches unfiltered
+  // and relies on the cache query below to drop the excluded branch's runs.
+  const runs = await gh.listSuccessfulRuns(repo, workflow.id, limit, branchSelection.branch);
   cache.upsertRuns(repo, workflow.id, runs);
-  const allRuns = cache.getRuns(repo, workflow.id);
+  const allRuns = cache.getRuns(repo, workflow.id, branchSelection);
   // The cache accumulates history across invocations, but --limit is a
   // display cap too — only chart the most recent `limit` cached runs.
   const displayRuns = allRuns.slice(-limit);
   runsSpinner.stop(`Fetched ${runs.length} runs (cached history: ${allRuns.length})`);
   cache.close();
 
-  console.log(`\n${repo} — ${workflow.name}\n`);
+  let branchSuffix = "";
+  if (branchSelection.branch) branchSuffix = ` @ ${branchSelection.branch}`;
+  else if (branchSelection.excludeBranch) branchSuffix = ` @ all branches except ${branchSelection.excludeBranch}`;
+
+  console.log(`\n${repo} — ${workflow.name}${branchSuffix}\n`);
   console.log(renderChart(displayRuns, { clipPercentile }));
-  console.log(`\nRecreate with: ${buildRecreateCommand(repo, workflow.name, limit, clipPercentile)}`);
+  console.log(
+    `\nRecreate with: ${buildRecreateCommand(repo, workflow.name, limit, clipPercentile, branchSelection.branch, branchSelection.excludeBranch)}`,
+  );
 
   p.outro("Done");
 }
