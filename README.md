@@ -1,4 +1,4 @@
-# gh-actions-timeline
+# Get a graph of some GitHub Actions workflow over time.
 
 > **No guarantees.** This is a personal tool, shared as-is with no warranty. It works for my purposes — it may or may not work for yours.
 
@@ -6,7 +6,7 @@
 
 A CLI that charts how the duration of a GitHub Actions workflow has changed over time, right in your terminal.
 
-It pulls your recent successful workflow runs via the `gh` CLI, plots run duration (in minutes) as an ASCII scatter chart with a linear regression trend line, and caches run history locally so the chart gets richer each time you run it.
+It pulls your recent successful workflow run son `main` via the `gh` CLI, plots run duration (in minutes) as an ASCII scatter chart with a linear regression trend line, and caches run history locally so the chart gets richer each time you run it.
 
 ![Example chart: run duration climbing from 1.6m to 8.3m over two months, with noisy day-to-day durations, a cyan regression trend line, and clipped outlier runs](assets/screenshot.svg)
 
