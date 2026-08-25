@@ -5,9 +5,11 @@ import { RunCache } from "./cache";
 import { GhClient, resolveWorkflow } from "./gh";
 import { buildRecreateCommand } from "./recreate-command";
 
+const DEFAULT_LIMIT = 50;
+
 function parseArgs(argv: string[]): {
   owner?: string;
-  limit: number;
+  limit?: number;
   repo?: string;
   workflow?: string;
   branch?: string;
@@ -20,10 +22,10 @@ function parseArgs(argv: string[]): {
   let branch: string | undefined;
   let excludeBranch: string | undefined;
   let percentile: number | undefined;
-  let limit = 50;
+  let limit: number | undefined;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--owner") owner = argv[++i];
-    else if (argv[i] === "--limit") limit = Number(argv[++i]) || 50;
+    else if (argv[i] === "--limit") limit = Number(argv[++i]) || DEFAULT_LIMIT;
     else if (argv[i] === "--repo") repo = argv[++i];
     else if (argv[i] === "--workflow") workflow = argv[++i];
     else if (argv[i] === "--branch") branch = argv[++i];
@@ -177,10 +179,31 @@ async function pickClipPercentile(percentileFlag: number | undefined): Promise<n
   return selected;
 }
 
+async function pickLimit(limitFlag: number | undefined): Promise<number | undefined> {
+  if (limitFlag !== undefined) return limitFlag;
+
+  const selected = await p.text({
+    message: "How many past measurements should be taken into account?",
+    defaultValue: String(DEFAULT_LIMIT),
+    placeholder: String(DEFAULT_LIMIT),
+    validate: (value) => {
+      if (value === "") return undefined;
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed <= 0) return "Enter a positive whole number";
+      return undefined;
+    },
+  });
+  if (p.isCancel(selected)) {
+    p.cancel("Cancelled");
+    return undefined;
+  }
+  return selected === "" ? DEFAULT_LIMIT : Number(selected);
+}
+
 async function main(): Promise<void> {
   const {
     owner,
-    limit,
+    limit: limitFlag,
     repo: repoFlag,
     workflow: workflowFlag,
     branch: branchFlag,
@@ -211,6 +234,9 @@ async function main(): Promise<void> {
 
   const clipPercentile = await pickClipPercentile(percentileFlag);
   if (clipPercentile === undefined) return;
+
+  const limit = await pickLimit(limitFlag);
+  if (limit === undefined) return;
 
   const runsSpinner = p.spinner();
   runsSpinner.start(`Fetching last ${limit} successful runs`);
