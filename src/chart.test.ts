@@ -37,7 +37,7 @@ describe("renderChart", () => {
   test("handles a single run without dividing by zero", () => {
     const output = renderChart([testCachedRun(1, "2026-01-01T00:00:00Z", 90)], { terminal: TERMINAL });
     expect(output).toContain("Runs: 1");
-    expect(output).toContain("Min: 1.5m  Avg: 1.5m  Max: 1.5m");
+    expect(output).toContain("Min: 1.5m  Avg: 1.5m  Median: 1.5m  Max: 1.5m");
   });
 
   test("does not clip a small sample even if it has a slow run", () => {
@@ -58,7 +58,9 @@ describe("renderChart", () => {
 
     expect(output).toContain("Chart capped");
     expect(output).toContain("2026-01-13 (300.0m)");
-    expect(output).toContain("Max: 300.0m");
+    // Max reflects the percentile cap (95th of 12x5m + 1x300m = 123m), not
+    // the true uncapped max — the stats should describe what's plotted.
+    expect(output).toContain("Max: 123.0m");
   });
 
   test("plots discrete markers instead of connecting lines between data points", () => {

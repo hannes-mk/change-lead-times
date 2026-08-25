@@ -11,9 +11,10 @@ export const CLIP_PERCENTILE_CHOICES = [90, 95, 99, 100] as const;
 const DEFAULT_COLUMNS = 80;
 const DEFAULT_ROWS = 24;
 const MIN_HEIGHT = 5;
-const MAX_HEIGHT = 40;
-// Rows left, after the plot, for the x-axis labels and the stats/clip/axis notes.
-const RESERVED_ROWS = 8;
+// Lines always printed below the grid: the x-axis baseline, its date labels,
+// a blank separator, the stats line, the trend line, and the closing legend
+// note.
+const BASE_TRAILING_LINES = 6;
 // "MM-DD" — full "YYYY-MM-DD" would eat too much width once ticks repeat.
 const X_AXIS_LABEL_LENGTH = 5;
 // A row exactly `columns` wide gets wrapped/clipped by some terminals; leave
@@ -21,7 +22,20 @@ const X_AXIS_LABEL_LENGTH = 5;
 const WIDTH_SAFETY_MARGIN = 1;
 
 const ANSI_CYAN = "\x1b[36m";
+const ANSI_DIM = "\x1b[2m";
 const ANSI_RESET = "\x1b[0m";
+
+// Background reference lines, drawn at the same rows/columns as the axis
+// ticks. Distinct from the "•" run marker, the "·" trend marker, and the
+// solid "─"/"│" used for the axis baselines, so a grid never reads as a
+// connecting line between points or gets mistaken for real data.
+const GRID_HORIZONTAL = "╌";
+const GRID_VERTICAL = "┊";
+const GRID_INTERSECTION = "┼";
+// Minimum rows between horizontal gridlines/labels — mirrors the spacing
+// role X_AXIS_LABEL_LENGTH plays for x-axis ticks, just without a label-width
+// constraint since a y label is only ever one row tall.
+const MIN_Y_TICK_SPACING = 3;
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -41,30 +55,42 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
   const color = options.color ?? true;
 
   const minutes = runs.map((r) => r.durationSeconds / 60);
-  const min = Math.min(...minutes);
-  const max = Math.max(...minutes);
-  const avg = minutes.reduce((a, b) => a + b, 0) / minutes.length;
 
   const first = runs[0]!.createdAt.slice(0, 10);
   const last = runs[runs.length - 1]!.createdAt.slice(0, 10);
 
+  // Cap is computed up front so the headline stats describe the same
+  // percentile-clipped view that actually gets plotted, rather than the
+  // unclipped raw values.
+  const cap = runs.length >= MIN_RUNS_FOR_CLIPPING ? percentile(minutes, clipPercentile) : Math.max(...minutes);
+  const clippedRuns = runs.filter((_, i) => minutes[i]! > cap);
+  const plotted = minutes.map((m) => Math.min(m, cap));
+  const plottedMax = Math.max(...plotted);
+
+  const min = Math.min(...plotted);
+  const avg = plotted.reduce((a, b) => a + b, 0) / plotted.length;
+  const median = percentile(plotted, 50);
+
   const stats = [
     `Runs: ${runs.length}`,
     `Range: ${first} -> ${last}`,
-    `Min: ${min.toFixed(1)}m  Avg: ${avg.toFixed(1)}m  Max: ${max.toFixed(1)}m`,
+    `Min: ${min.toFixed(1)}m  Avg: ${avg.toFixed(1)}m  Median: ${median.toFixed(1)}m  Max: ${plottedMax.toFixed(1)}m`,
   ].join("   ");
 
   if (runs.length === 1) {
     return `${stats}\nOnly one successful run found — need at least 2 to plot a trend.`;
   }
 
-  const cap = runs.length >= MIN_RUNS_FOR_CLIPPING ? percentile(minutes, clipPercentile) : max;
-  const clippedRuns = runs.filter((_, i) => minutes[i]! > cap);
-  const plotted = minutes.map((m) => Math.min(m, cap));
-  const plottedMax = Math.max(...plotted);
-
   const { columns, rows } = terminal;
-  const height = clamp(rows - RESERVED_ROWS, MIN_HEIGHT, MAX_HEIGHT);
+  // Reserve exactly the lines that will actually print after the grid — a
+  // clip-percentile note only when clipping is eligible, and a clipped-runs
+  // detail line only when something was actually clipped — so the grid claims
+  // every remaining row without pushing the full chart past the terminal.
+  const trailingLines =
+    BASE_TRAILING_LINES +
+    (runs.length >= MIN_RUNS_FOR_CLIPPING ? 1 : 0) +
+    (clippedRuns.length > 0 ? 1 : 0);
+  const height = Math.max(rows - trailingLines, MIN_HEIGHT);
   const labelWidth = Math.max("0.0".length, plottedMax.toFixed(1).length);
   const availableWidth = Math.max(1, columns - labelWidth - 3 - WIDTH_SAFETY_MARGIN);
 
@@ -138,7 +164,9 @@ export function renderChart(runs: CachedRun[], options: RenderChartOptions = {})
     );
   }
 
-  lines.push("(y-axis: minutes, x-axis: calendar time, oldest -> newest — • run, · regression trend)");
+  lines.push(
+    "(y-axis: minutes, x-axis: calendar time, oldest -> newest — • run, · regression trend, ╌┊ tick grid)",
+  );
   return lines.join("\n");
 }
 
@@ -173,6 +201,31 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+// Evenly spaced tick positions across [0, maxPos], at least minSpacing apart.
+// Below that spacing there's only room for one tick, anchored at 0.
+function evenTicks(maxPos: number, minSpacing: number, count: number): number[] {
+  const tickCount = clamp(Math.floor(maxPos / minSpacing) + 1, 1, count);
+  if (tickCount <= 1) return [0];
+  return [...new Set(Array.from({ length: tickCount }, (_, i) => Math.round((i * maxPos) / (tickCount - 1))))];
+}
+
+// Column ticks for the x-axis: anchored so a full "MM-DD" label never runs
+// past the right edge, shared between the baseline/labels and the vertical
+// gridlines so both line up exactly.
+function computeXTickColumns(width: number): number[] {
+  const maxStart = Math.max(0, width - X_AXIS_LABEL_LENGTH);
+  return evenTicks(maxStart, X_AXIS_LABEL_LENGTH + 1, width);
+}
+
+// Row ticks for the y-axis: no label-width constraint (a number is only ever
+// one row tall), so — unlike the x-axis — the bottom row (value 0) is always
+// included, even when the plot is too short for more than one other tick.
+function computeYTickRows(height: number): number[] {
+  const ticks = evenTicks(height - 1, MIN_Y_TICK_SPACING, height);
+  const bottom = height - 1;
+  return ticks.includes(bottom) ? ticks : [...ticks, bottom];
+}
+
 function renderScatter(
   pointsByColumn: Map<number, number[]>,
   trendValues: number[],
@@ -188,9 +241,25 @@ function renderScatter(
   const rowOf = (v: number): number =>
     range === 0 ? height - 1 : Math.round((height - 1) * (1 - (clamp(v, min, max) - min) / range));
 
+  const dim = (glyph: string): string => (color ? `${ANSI_DIM}${glyph}${ANSI_RESET}` : glyph);
   const trendMarker = color ? `${ANSI_CYAN}·${ANSI_RESET}` : "·";
   const grid: string[][] = Array.from({ length: height }, () => new Array(width).fill(" "));
-  // Drawn first so an actual run always wins the cell over the fitted trend.
+
+  // Drawn in ascending priority — grid, then trend, then real runs — so each
+  // layer only ever wins a cell over the one before it.
+  const yTicks = computeYTickRows(height);
+  const xTicks = computeXTickColumns(width);
+  const yTickSet = new Set(yTicks);
+  const xTickSet = new Set(xTicks);
+  for (let row = 0; row < height; row++) {
+    const isRowTick = yTickSet.has(row);
+    for (let col = 0; col < width; col++) {
+      const isColTick = xTickSet.has(col);
+      if (isRowTick && isColTick) grid[row]![col] = dim(GRID_INTERSECTION);
+      else if (isRowTick) grid[row]![col] = dim(GRID_HORIZONTAL);
+      else if (isColTick) grid[row]![col] = dim(GRID_VERTICAL);
+    }
+  }
   trendValues.forEach((v, col) => {
     grid[rowOf(v)]![col] = trendMarker;
   });
@@ -203,7 +272,9 @@ function renderScatter(
   return grid
     .map((row, i) => {
       const rowValue = range === 0 ? min : max - (i / (height - 1)) * range;
-      return `${rowValue.toFixed(1).padStart(labelWidth)} ┤ ${row.join("")}`;
+      // Only tick rows get a number, mirroring the x-axis's sparse date labels.
+      const label = yTickSet.has(i) ? rowValue.toFixed(1).padStart(labelWidth) : " ".repeat(labelWidth);
+      return `${label} ┤ ${row.join("")}`;
     })
     .join("\n");
 }
@@ -215,18 +286,9 @@ function renderXAxis(dates: string[], yAxisLabelWidth: number): string {
   const gutter = " ".repeat(yAxisLabelWidth);
   // Ticks always stay anchored within the plotted columns (never float into
   // unused terminal space to their right); a label is truncated rather than
-  // dropped if the plot is narrower than a full "MM-DD" label.
-  const maxStart = Math.max(0, width - X_AXIS_LABEL_LENGTH);
-  const minSpacing = X_AXIS_LABEL_LENGTH + 1;
-  const tickCount = clamp(Math.floor(maxStart / minSpacing) + 1, 1, width);
-  const tickStarts =
-    tickCount <= 1
-      ? [0]
-      : [
-          ...new Set(
-            Array.from({ length: tickCount }, (_, i) => Math.round((i * maxStart) / (tickCount - 1))),
-          ),
-        ];
+  // dropped if the plot is narrower than a full "MM-DD" label. Shared with
+  // renderScatter so the vertical gridlines land on exactly these columns.
+  const tickStarts = computeXTickColumns(width);
 
   const baseline = new Array(width).fill("─");
   const labelsRow = new Array(width).fill(" ");
